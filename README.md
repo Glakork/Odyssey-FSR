@@ -4,7 +4,7 @@ Experimental FSR 4.1.2 support for the Windows DX11 version of Assassin’s Cree
 
 ## Status
 
-A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. At 60% scale, Odyssey supplies 1416x800 color and depth to a 1536x864 TAA target. The original add-on rejects this size mismatch after its first dispatch. The compatibility patch accepts the smaller inputs after the composite pass identifies the destination and uses the existing full-resolution delivery path. A native fixture verified those branches. A stand-alone RX 9070 XT probe upscaled 1416x800 to 2560x1440 with FSR 4.1.2. In-game frame delivery still needs verification.
+On a Radeon RX 9070 XT at 60% Resolution Modifier, the game submitted 1416x800 frames and FSR 4.1.2 delivered 2560x1440 output continuously. The first gameplay test with sustained dispatch showed the FSR watermark and HUD over a black scene. The updated patch copies scene color into an input-sized snapshot before evaluation and uses the TAA texture only to identify the composite pass. A standalone GPU test using Odyssey's SDR input and output formats recovered the expected RGB values at full resolution. The updated patch still needs gameplay verification.
 
 ## Build the staging folder
 
