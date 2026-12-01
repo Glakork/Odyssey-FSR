@@ -47,8 +47,20 @@ function patchAddon(original) {
     const resumeDelivery = 0x3d8d;
     const swapchainWidth = 0x66858;
     const swapchainHeight = 0x66860;
-    const knownCompositeTarget = 0x668b8;
-    const legacyDelivery = 0x668b9;
+    const compositeReadyWrite = 0x44fd;
+    const compositeReadyOffset = textOffset(compositeReadyWrite);
+    const deliveryOffset = textOffset(chooseDelivery);
+    // The RIP-relative write includes a trailing immediate byte. Resolve its
+    // destination and check it against the add-on's existing delivery load.
+    if (image.readUInt16LE(compositeReadyOffset) !== 0x05c6 ||
+        image[compositeReadyOffset + 6] !== 1 ||
+        image.subarray(deliveryOffset, deliveryOffset + 10).toString('hex') !== '0fb6052f2b06008b4d68') {
+        throw new Error('The reference composite flag instructions did not match.');
+    }
+    const knownCompositeTarget = compositeReadyWrite + 7 + image.readInt32LE(compositeReadyOffset + 2);
+    if (knownCompositeTarget !== chooseDelivery + 7 + image.readInt32LE(deliveryOffset + 3)) {
+        throw new Error('The composite flag writer and the delivery reader disagree.');
+    }
 
     const instructions = [];
     const emit = (...bytes) => instructions.push(...bytes);
@@ -108,18 +120,10 @@ function patchAddon(original) {
     bind(rejected, current());
     jump(rejectCapture);
 
-    // Only a size-mismatched capture needs the validated full-resolution
-    // composite flag. Equal captures retain the add-on's existing behavior.
+    // Preserve the existing delivery flag and use the sampled width to
+    // calculate mip bias. For equal-size captures both widths are identical.
     const deliveryStub = current();
     emit(0x8b, 0x8d, 0x98, 0, 0, 0); // mov ecx, [rbp+color width]
-    emit(0x39, 0x4d, 0x68); // cmp [rbp+target width], ecx
-    const differentWidth = shortBranch(0x75);
-    emit(0x8b, 0x85, 0x9c, 0, 0, 0); // mov eax, [rbp+color height]
-    emit(0x39, 0x45, 0x6c); // cmp [rbp+target height], eax
-    const differentHeight = shortBranch(0x75);
-    loadEax(legacyDelivery);
-    jump(resumeDelivery);
-    bind([differentWidth, differentHeight], current());
     loadEax(knownCompositeTarget);
     jump(resumeDelivery);
 
@@ -160,10 +164,6 @@ function patchAddon(original) {
             throw new Error('A capture-dimension branch did not match the reference.');
         }
         image.writeInt32LE(stubAddress - (branch + 6), offset + 2);
-    }
-    const deliveryOffset = textOffset(chooseDelivery);
-    if (image.subarray(deliveryOffset, deliveryOffset + 10).toString('hex') !== '0fb6052f2b06008b4d68') {
-        throw new Error('The capture delivery selector did not match the reference.');
     }
     image.fill(0x90, deliveryOffset, deliveryOffset + 10);
     image[deliveryOffset] = 0xe9;
