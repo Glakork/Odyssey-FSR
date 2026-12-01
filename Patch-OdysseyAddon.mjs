@@ -36,6 +36,15 @@ function patchAddon(original) {
     const image = Buffer.alloc(stubOffset + fileAlignment);
     original.copy(image);
 
+    function checkedEdit(address, expected, replacement) {
+        const offset = textOffset(address);
+        const before = Buffer.from(expected, 'hex');
+        if (before.length !== replacement.length || !image.subarray(offset, offset + before.length).equals(before)) {
+            throw new Error('The reference instructions did not match at ' + address.toString(16) + '.');
+        }
+        replacement.copy(image, offset);
+    }
+
     // Descriptors in capture_taa_draw: color at rbp+0x98, depth at rbp+0xf8,
     // and the game's TAA render target at rbp+0x68. Width and height are adjacent.
     const capture = { start: 0x34d0, end: 0x4367, unwind: 0x4eb6c };
@@ -165,6 +174,18 @@ function patchAddon(original) {
         }
         image.writeInt32LE(stubAddress - (branch + 6), offset + 2);
     }
+
+    // CopyResource requires identical dimensions. Always copy color to its
+    // input-sized snapshot. The game's TAA target remains the composite key.
+    checkedEdit(0x398d, '7503', Buffer.from('9090', 'hex'));
+    // Attach that snapshot to the queued frame in both delivery modes.
+    checkedEdit(0x3f9b, '7525', Buffer.from('9090', 'hex'));
+    // Use the queued color snapshot directly instead of re-reading the
+    // game's TAA target, whose original draw was skipped by the add-on.
+    const snapshotRoute = Buffer.from('e900000000909090', 'hex');
+    snapshotRoute.writeInt32LE(0x4970 - (0x4775 + 5), 1);
+    checkedEdit(0x4775, '84db0f84f3010000', snapshotRoute);
+
     image.fill(0x90, deliveryOffset, deliveryOffset + 10);
     image[deliveryOffset] = 0xe9;
     image.writeInt32LE(deliveryStub - (chooseDelivery + 5), deliveryOffset + 1);
