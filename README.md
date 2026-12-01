@@ -4,7 +4,7 @@ Experimental FSR 4.1.2 support for the Windows DX11 version of Assassin’s Cree
 
 ## Status
 
-A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. The actual game, including the add-on’s temporal input capture and UI composition, still needs a gameplay test.
+A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. A first in-game run reached the same FSR 4.1.2 backend and captured Odyssey’s temporal inputs. At 60% Resolution Modifier, the add-on created a 1536×864 input and output for a 2560×1440 display. Full-resolution reconstruction in Odyssey is still unverified.
 
 ## Build the staging folder
 
@@ -32,7 +32,7 @@ Staging creates a new directory, with `./stage` as the default. Use `-Output` to
    - `D3D12_Optiscaler/D3D12Core.dll`
 
 2. Start the game. Keep in-game anti-aliasing enabled and start with **67% Resolution Modifier**. The add-on still calls its input “DLSS” in the Home overlay. OptiScaler receives those calls, with its original NVIDIA backend disabled in the staged INI.
-3. Look for the **FSR 4** watermark in a rendered scene. If it is missing, check `ACOdyssey-DLSS.log` for a successful evaluation and `OptiScaler.log` for the `fsr31_12` feature, a DX12 device, and FFX provider `[0]: 4.1.2`. A DLL load or a menu label alone cannot confirm upscaling.
+3. Check `OptiScaler.log` for `fsr31_12`, FFX provider `[0]: 4.1.2`, and different render and display dimensions at feature creation. In `ACOdyssey-DLSS.log`, look for `first UPSCALE delivery` at the display resolution. An equal-size feature applies temporal AA at the render resolution. The watermark and the overlay status text are secondary signals.
 4. For an initial gameplay pass, check camera motion, HUD clarity, and a real-time cutscene. Try 100% Resolution Modifier separately if you want native-resolution temporal AA.
 
 To undo the setup, remove the files you added and restore any files you replaced from your copies. Keep any AMD DLLs that were already present.
