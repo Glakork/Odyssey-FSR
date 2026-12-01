@@ -4,7 +4,7 @@ Experimental FSR 4.1.2 support for the Windows DX11 version of Assassin’s Cree
 
 ## Status
 
-On a Radeon RX 9070 XT at 60% Resolution Modifier, the game submitted 1416x800 frames and FSR 4.1.2 delivered 2560x1440 output continuously. The first gameplay test with sustained dispatch showed the FSR watermark and HUD over a black scene. The updated patch copies scene color into an input-sized snapshot before evaluation and uses the TAA texture only to identify the composite pass. A standalone GPU test using Odyssey's SDR input and output formats recovered the expected RGB values at full resolution. The updated patch still needs gameplay verification.
+Verified in gameplay on a Radeon RX 9070 XT with SDR, anti-aliasing enabled, and a 60% Resolution Modifier. FSR 4.1.2 Balanced upscaled 1416x800 to 2560x1440 at 1.81x. The world, HUD, and FSR watermark were visible, and the logs recorded 8,710 FSR dispatches over the session, including the initial same-resolution pass. HDR, other resolution modifiers, and performance comparisons are unverified.
 
 ## Build the staging folder
 
@@ -46,14 +46,14 @@ Use this generated file as `ACOdyssey-DLSS.addon64` in the game directory. Keep 
 
 ## Try in Odyssey
 
-1. With Odyssey closed, copy the following staged files alongside `ACOdyssey.exe`. Keep a copy of any existing file before replacing it. Skip any existing file whose hash matches the staged copy.
+1. With Odyssey closed, copy the following files alongside `ACOdyssey.exe`. Use the patched add-on from the previous section and the remaining files from `stage`. Keep a copy of any existing file before replacing it. Skip any existing file whose hash matches the staged copy.
 
    - `dxgi.dll`, `ReShade64.dll`, `ReShade.ini`, `ReShadePreset.ini`
    - `ACOdyssey-DLSS.addon64`, `ACOdyssey-DLSS.ini`, `nvngx_dlss.dll`
    - `OptiScaler.ini`, `amd_fidelityfx_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`
    - `D3D12_Optiscaler/D3D12Core.dll`
 
-2. Start the game. Keep in-game anti-aliasing enabled and start with **67% Resolution Modifier**. The add-on still calls its input “DLSS” in the Home overlay. OptiScaler receives those calls, with its original NVIDIA backend disabled in the staged INI.
+2. Start the game. Keep in-game anti-aliasing enabled and start with **60% Resolution Modifier**. The add-on still calls its input “DLSS” in the Home overlay. OptiScaler receives those calls, with its original NVIDIA backend disabled in the staged INI.
 3. Check `OptiScaler.log` for `fsr31_12`, FFX provider `[0]: 4.1.2`, and different render and display dimensions at feature creation. In `ACOdyssey-DLSS.log`, look for `first UPSCALE delivery` at the display resolution. An equal-size feature applies temporal AA at the render resolution. The watermark and the overlay status text are secondary signals.
 4. For an initial gameplay pass, check camera motion, HUD clarity, and a real-time cutscene. Try 100% Resolution Modifier separately if you want native-resolution temporal AA.
 
