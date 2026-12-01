@@ -4,7 +4,7 @@ Experimental FSR 4.1.2 support for the Windows DX11 version of Assassin’s Cree
 
 ## Status
 
-A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. The actual game, including the add-on’s temporal input capture and UI composition, still needs a gameplay test.
+A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. The actual game, including the add-on’s temporal input capture and UI composition, still needs a gameplay test.
 
 ## Build the staging folder
 
