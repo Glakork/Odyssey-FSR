@@ -2,107 +2,193 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const referenceHash = 'b87f5b23f8b9886adba3bccbb5a4ac01dd4e09fd3003e88cc86b3e0b01533703';
+const align = (number, multiple) => Math.ceil(number / multiple) * multiple;
 
 function patchAddon(original) {
-    const hash = createHash('sha256').update(original).digest('hex');
-    if (hash !== referenceHash) {
+    if (createHash('sha256').update(original).digest('hex') !== referenceHash) {
         throw new Error('Expected the original Odyssey DLSS 1.0.1.1 add-on (ODY-006).');
     }
 
-    const image = Buffer.from(original);
-    const pe = image.readUInt32LE(0x3c);
+    const pe = original.readUInt32LE(0x3c);
     const optional = pe + 24;
-    const table = optional + image.readUInt16LE(pe + 20);
+    const sectionCount = original.readUInt16LE(pe + 6);
+    const table = optional + original.readUInt16LE(pe + 20);
+    const fileAlignment = original.readUInt32LE(optional + 36);
+    const sectionAlignment = original.readUInt32LE(optional + 32);
     const sections = new Map();
-    for (let index = 0; index < image.readUInt16LE(pe + 6); index++) {
+    for (let index = 0; index < sectionCount; index++) {
         const header = table + index * 40;
-        const name = image.toString('ascii', header, header + 8).replace(/\0+$/, '');
-        const virtualSize = image.readUInt32LE(header + 8);
-        const address = image.readUInt32LE(header + 12);
-        const rawSize = image.readUInt32LE(header + 16);
-        const rawOffset = image.readUInt32LE(header + 20);
-        sections.set(name, { header, virtualSize, address, rawSize, rawOffset });
+        const name = original.toString('ascii', header, header + 8).replace(/\0+$/, '');
+        sections.set(name, {
+            header,
+            virtualSize: original.readUInt32LE(header + 8),
+            address: original.readUInt32LE(header + 12),
+            rawSize: original.readUInt32LE(header + 16),
+            rawOffset: original.readUInt32LE(header + 20)
+        });
     }
 
     const text = sections.get('.text');
     const pdata = sections.get('.pdata');
-    const raw = (section, address) => section.rawOffset + address - section.address;
-    const align = (value, multiple) => Math.ceil(value / multiple) * multiple;
+    const textOffset = address => text.rawOffset + address - text.address;
+    const stubAddress = original.readUInt32LE(optional + 56);
+    const stubOffset = align(original.length, fileAlignment);
+    const image = Buffer.alloc(stubOffset + fileAlignment);
+    original.copy(image);
 
-    // These addresses refer to the exact add-on identified by the SHA-256 above.
-    const captureGuard = 0x8e25;
-    const captureNewFrame = 0x8e2f;
-    const captureAlreadyDone = 0x900d;
-    const presentCounter = 0x66854;
-    const upscaleGate = 0x3d83;
-    const caller = { start: 0x8d20, end: 0x921b, unwind: 0x4f500 };
+    // Descriptors in capture_taa_draw: color at rbp+0x98, depth at rbp+0xf8,
+    // and the game's TAA render target at rbp+0x68. Width and height are adjacent.
+    const capture = { start: 0x34d0, end: 0x4367, unwind: 0x4eb6c };
+    const widthCheck = 0x3810;
+    const heightCheck = 0x3819;
+    const acceptCapture = 0x381f;
+    const rejectCapture = 0x4216;
+    const chooseDelivery = 0x3d83;
+    const resumeDelivery = 0x3d8d;
+    const swapchainWidth = 0x66858;
+    const swapchainHeight = 0x66860;
+    const knownCompositeTarget = 0x668b8;
+    const legacyDelivery = 0x668b9;
 
-    const stubAddress = align(text.address + text.virtualSize, 16);
-    const stub = Buffer.from([
-        0x80, 0x7e, 0x08, 0x00,             // cmp byte [rsi+8], 0  ; deferred context
-        0x75, 0x15,                         // jne checkCaptured
-        0x0f, 0xb7, 0x05, 0, 0, 0, 0,      // movzx eax, word [rip+presentCounter]
-        0x66, 0x39, 0x46, 0x0e,             // cmp word [rsi+14], ax
-        0x74, 0x08,                         // je checkCaptured
-        0x66, 0x89, 0x46, 0x0e,             // mov word [rsi+14], ax
-        0xc6, 0x46, 0x0c, 0x00,             // mov byte [rsi+12], 0
-        // checkCaptured:
-        0x80, 0x7e, 0x0c, 0x00,             // cmp byte [rsi+12], 0
-        0x0f, 0x85, 0, 0, 0, 0,             // jne captureAlreadyDone
-        0xe9, 0, 0, 0, 0                    // jmp captureNewFrame
-    ]);
-    const relative = (offset, target) => stub.writeInt32LE(target - (stubAddress + offset + 4), offset);
-    relative(9, presentCounter);
-    relative(33, captureAlreadyDone);
-    relative(38, captureNewFrame);
+    const instructions = [];
+    const emit = (...bytes) => instructions.push(...bytes);
+    const current = () => stubAddress + instructions.length;
+    const relative = target => {
+        const bytes = Buffer.alloc(4);
+        bytes.writeInt32LE(target - (current() + 4));
+        emit(...bytes);
+    };
+    const jump = target => {
+        emit(0xe9);
+        relative(target);
+    };
+    const shortBranch = opcode => {
+        emit(opcode, 0);
+        return instructions.length - 1;
+    };
+    const bind = (branches, target) => {
+        for (const branch of branches) {
+            const displacement = target - (stubAddress + branch + 1);
+            if (Math.abs(displacement) > 127) throw new Error('Capture stub branch is out of range.');
+            instructions[branch] = displacement & 255;
+        }
+    };
+    const loadEax = address => {
+        emit(0x0f, 0xb6, 0x05); // movzx eax, byte [rip+address]
+        relative(address);
+    };
+    const loadR10d = address => {
+        emit(0x44, 0x8b, 0x15); // mov r10d, [rip+address]
+        relative(address);
+    };
 
-    // The stub runs after the caller's prologue and leaves its stack frame intact.
-    const unwindAddress = align(stubAddress + stub.length, 4);
+    // The stock equal-size case stays on its original branch. A smaller source
+    // can use the separate swapchain-sized output once the composite pass has
+    // identified the game's TAA texture. This avoids using the same-size copy.
+    const rejected = [];
+    emit(0x39, 0x8d, 0xf8, 0, 0, 0); // cmp [rbp+depth width], ecx (color width)
+    rejected.push(shortBranch(0x75)); // jne reject
+    emit(0x39, 0x85, 0xfc, 0, 0, 0); // cmp [rbp+depth height], eax (color height)
+    rejected.push(shortBranch(0x75));
+    emit(0x39, 0x4d, 0x68); // cmp [rbp+target width], ecx
+    rejected.push(shortBranch(0x72)); // jb reject
+    emit(0x39, 0x45, 0x6c); // cmp [rbp+target height], eax
+    rejected.push(shortBranch(0x72));
+    loadR10d(swapchainWidth);
+    emit(0x44, 0x39, 0x55, 0x68); // cmp [rbp+target width], r10d
+    rejected.push(shortBranch(0x73)); // jae reject
+    loadR10d(swapchainHeight);
+    emit(0x44, 0x39, 0x55, 0x6c); // cmp [rbp+target height], r10d
+    rejected.push(shortBranch(0x73));
+    emit(0x44, 0x0f, 0xb6, 0x15); // movzx r10d, byte [rip+knownCompositeTarget]
+    relative(knownCompositeTarget);
+    emit(0x45, 0x84, 0xd2); // test r10b, r10b
+    rejected.push(shortBranch(0x74)); // je reject
+    jump(acceptCapture);
+    bind(rejected, current());
+    jump(rejectCapture);
+
+    // Only a size-mismatched capture needs the validated full-resolution
+    // composite flag. Equal captures retain the add-on's existing behavior.
+    const deliveryStub = current();
+    emit(0x8b, 0x8d, 0x98, 0, 0, 0); // mov ecx, [rbp+color width]
+    emit(0x39, 0x4d, 0x68); // cmp [rbp+target width], ecx
+    const differentWidth = shortBranch(0x75);
+    emit(0x8b, 0x85, 0x9c, 0, 0, 0); // mov eax, [rbp+color height]
+    emit(0x39, 0x45, 0x6c); // cmp [rbp+target height], eax
+    const differentHeight = shortBranch(0x75);
+    loadEax(legacyDelivery);
+    jump(resumeDelivery);
+    bind([differentWidth, differentHeight], current());
+    loadEax(knownCompositeTarget);
+    jump(resumeDelivery);
+
+    // The stubs do not change the stack. Their unwind metadata chains to
+    // capture_taa_draw so a Windows stack walk sees its existing stack frame.
+    const stubEnd = current();
+    while (current() % 4) emit(0);
+    const unwindAddress = current();
     const unwind = Buffer.alloc(16);
-    unwind[0] = 0x21; // version 1, UNW_FLAG_CHAININFO
-    unwind.writeUInt32LE(caller.start, 4);
-    unwind.writeUInt32LE(caller.end, 8);
-    unwind.writeUInt32LE(caller.unwind, 12);
+    unwind[0] = 0x21;
+    unwind.writeUInt32LE(capture.start, 4);
+    unwind.writeUInt32LE(capture.end, 8);
+    unwind.writeUInt32LE(capture.unwind, 12);
+    emit(...unwind);
 
-    const newTextSize = unwindAddress + unwind.length - text.address;
+    const exceptionSize = optional + 112 + 3 * 8 + 4;
     const newPdataSize = pdata.virtualSize + 12;
-    const rawRuntimeFunction = pdata.rawOffset + pdata.virtualSize;
-    const exceptions = optional + 112 + 3 * 8;
-    const isZero = (offset, size) => image.subarray(offset, offset + size).every(byte => byte === 0);
-    if (newTextSize > text.rawSize || newPdataSize > pdata.rawSize ||
-        image.readUInt32LE(exceptions) !== pdata.address ||
-        image.readUInt32LE(exceptions + 4) !== pdata.virtualSize ||
-        !isZero(raw(text, stubAddress), unwindAddress + unwind.length - stubAddress) ||
-        !isZero(rawRuntimeFunction, 12) ||
-        image.readUInt32LE(rawRuntimeFunction - 8) > stubAddress) {
-        throw new Error('The reference image lacks the expected section padding.');
+    const runtimeEntry = pdata.rawOffset + pdata.virtualSize;
+    const sectionHeader = table + sectionCount * 40;
+    let captureEntryMatches = false;
+    for (let offset = pdata.rawOffset; offset < runtimeEntry; offset += 12) {
+        if (image.readUInt32LE(offset) === capture.start) {
+            captureEntryMatches = image.readUInt32LE(offset + 4) === capture.end &&
+                image.readUInt32LE(offset + 8) === capture.unwind;
+            break;
+        }
+    }
+    if (!captureEntryMatches || instructions.length > fileAlignment ||
+        newPdataSize > pdata.rawSize || image.readUInt32LE(exceptionSize) !== pdata.virtualSize ||
+        image.readUInt32LE(runtimeEntry - 8) > stubAddress ||
+        sectionHeader + 40 > image.readUInt32LE(optional + 60)) {
+        throw new Error('The reference image lacks the expected capture metadata or section space.');
     }
 
-    const guard = raw(text, captureGuard);
-    const gate = raw(text, upscaleGate);
-    if (image.subarray(guard, guard + 10).toString('hex') !== '807e0c000f85de010000' ||
-        image.subarray(gate, gate + 7).toString('hex') !== '0fb6052f2b0600') {
-        throw new Error('The reference capture instructions did not match.');
+    for (const branch of [widthCheck, heightCheck]) {
+        const offset = textOffset(branch);
+        if (image.readUInt16LE(offset) !== 0x850f || branch + 6 + image.readInt32LE(offset + 2) !== rejectCapture) {
+            throw new Error('A capture-dimension branch did not match the reference.');
+        }
+        image.writeInt32LE(stubAddress - (branch + 6), offset + 2);
     }
+    const deliveryOffset = textOffset(chooseDelivery);
+    if (image.subarray(deliveryOffset, deliveryOffset + 10).toString('hex') !== '0fb6052f2b06008b4d68') {
+        throw new Error('The capture delivery selector did not match the reference.');
+    }
+    image.fill(0x90, deliveryOffset, deliveryOffset + 10);
+    image[deliveryOffset] = 0xe9;
+    image.writeInt32LE(deliveryStub - (chooseDelivery + 5), deliveryOffset + 1);
 
-    // Reuse the composite callback's validated flag that a larger output is available.
-    image.writeInt32LE(0x668b8 - (upscaleGate + 7), gate + 3);
-    image.fill(0x90, guard, guard + 10);
-    image[guard] = 0xe9;
-    image.writeInt32LE(stubAddress - (captureGuard + 5), guard + 1);
-
-    stub.copy(image, raw(text, stubAddress));
-    unwind.copy(image, raw(text, unwindAddress));
-    image.writeUInt32LE(newTextSize, text.header + 8);
-    image.writeUInt32LE(stubAddress, rawRuntimeFunction);
-    image.writeUInt32LE(stubAddress + stub.length, rawRuntimeFunction + 4);
-    image.writeUInt32LE(unwindAddress, rawRuntimeFunction + 8);
+    Buffer.from(instructions).copy(image, stubOffset);
+    image.write('.odfix', sectionHeader, 'ascii');
+    image.writeUInt32LE(instructions.length, sectionHeader + 8);
+    image.writeUInt32LE(stubAddress, sectionHeader + 12);
+    image.writeUInt32LE(fileAlignment, sectionHeader + 16);
+    image.writeUInt32LE(stubOffset, sectionHeader + 20);
+    image.writeUInt32LE(0x60000020, sectionHeader + 36);
+    image.writeUInt16LE(sectionCount + 1, pe + 6);
+    image.writeUInt32LE(original.readUInt32LE(optional + 4) + fileAlignment, optional + 4);
+    image.writeUInt32LE(stubAddress + sectionAlignment, optional + 56);
+    image.writeUInt32LE(0, optional + 64);
+    image.writeUInt32LE(stubAddress, runtimeEntry);
+    image.writeUInt32LE(stubEnd, runtimeEntry + 4);
+    image.writeUInt32LE(unwindAddress, runtimeEntry + 8);
     image.writeUInt32LE(newPdataSize, pdata.header + 8);
-    image.writeUInt32LE(newPdataSize, exceptions + 4);
+    image.writeUInt32LE(newPdataSize, exceptionSize);
     return image;
 }
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) throw new Error('Usage: node Patch-OdysseyAddon.mjs <original addon> <new addon>');
 writeFileSync(output, patchAddon(readFileSync(input)), { flag: 'wx' });
-console.log('Wrote the frame-capture compatibility build to ' + output);
+console.log('Wrote the Odyssey capture dimensions patch to ' + output);
