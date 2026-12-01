@@ -4,7 +4,7 @@ Experimental FSR 4.1.2 support for the Windows DX11 version of Assassin’s Cree
 
 ## Status
 
-A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. Gameplay reached the FSR 4.1.2 backend and recorded one 1536×864 anti-aliasing dispatch. The add-on then captured zero additional frames. The first compatibility patch reproduced the same failure. The diagnostic build records the specific capture checks that reject subsequent frames. Continuous upscaling in Odyssey is still unverified.
+A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. At 60% scale, Odyssey supplies 1416x800 color and depth to a 1536x864 TAA target. The original add-on rejects this size mismatch after its first dispatch. The compatibility patch accepts the smaller inputs after the composite pass identifies the destination and uses the existing full-resolution delivery path. A native fixture verified those branches. A stand-alone RX 9070 XT probe upscaled 1416x800 to 2560x1440 with FSR 4.1.2. In-game frame delivery still needs verification.
 
 ## Build the staging folder
 
@@ -32,7 +32,17 @@ node ./Trace-OdysseyAddon.mjs ./stage/ACOdyssey-DLSS.addon64 ./ACOdyssey-DLSS.tr
 
 Use the generated file as `ACOdyssey-DLSS.addon64` and set `LogLevel=2` under `[Debug]` in `ACOdyssey-DLSS.ini`. Look for `capture probe (cumulative)` in the add-on log after a gameplay run. This build retains the original capture behavior.
 
-`Patch-OdysseyAddon.mjs` remains available to reproduce the first patch. That patch left the one-dispatch symptom unchanged in gameplay.
+To sample the color, depth, and TAA target dimensions, append `--dimensions` to the trace command and look for `capture size sample` in the log.
+
+## Build the capture compatibility patch
+
+Use the original ODY-006 add-on from version 1.0.1.1 and Node.js. The patcher checks the original add-on’s SHA-256 and writes a separate file.
+
+```powershell
+node ./Patch-OdysseyAddon.mjs ./stage/ACOdyssey-DLSS.addon64 ./ACOdyssey-DLSS.fixed.addon64
+```
+
+Use this generated file as `ACOdyssey-DLSS.addon64` in the game directory. Keep the original in the stage directory or in a separate backup.
 
 ## Try in Odyssey
 
