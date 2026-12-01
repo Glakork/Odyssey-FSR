@@ -4,7 +4,7 @@ Experimental FSR 4.1.2 support for the Windows DX11 version of Assassin’s Cree
 
 ## Status
 
-A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. Two gameplay runs reached the FSR 4.1.2 backend. The detailed trace recorded one 1536×864 anti-aliasing dispatch followed by zero captures. The compatibility patch resets the immediate command list’s capture flag on each new presentation frame and reads the composite callback’s full-size output flag. A standalone test verified the patched Windows image and the immediate and deferred command-list guards. Continuous upscaling in Odyssey still needs an in-game check.
+A headless test on a Radeon RX 9070 XT redirected a local NGX load to OptiScaler, exchanged textures between DX11 and DX12, and read a 960×540 result from a synthetic 640×360 input. The log listed FSR 4.1.2 at the selected FidelityFX provider index. A separate headless check confirmed that the staged OptiScaler proxy loaded ReShade with its add-on API. Gameplay reached the FSR 4.1.2 backend and recorded one 1536×864 anti-aliasing dispatch. The add-on then captured zero additional frames. The first compatibility patch reproduced the same failure. The diagnostic build records the specific capture checks that reject subsequent frames. Continuous upscaling in Odyssey is still unverified.
 
 ## Build the staging folder
 
@@ -22,15 +22,17 @@ From the project directory:
 
 Staging creates a new directory, with `./stage` as the default. Use `-Output` to create a second copy. The test is optional and writes `OptiScaler.log` in the stage. It starts a headless process that uses synthetic Direct3D textures.
 
-## Apply the experimental capture patch
+## Diagnose capture stops
 
-The patcher requires Node.js and accepts only the original ODY-006 add-on from version 1.0.1.1. It creates a separate file and refuses to overwrite the destination.
+Node.js can build a diagnostic copy of the original ODY-006 add-on. The trace records cumulative rejection counts for mode, D3D11 context, input bindings, resource types, dimensions, device, snapshot and duplicate-capture checks.
 
 ```powershell
-node ./Patch-OdysseyAddon.mjs ./stage/ACOdyssey-DLSS.addon64 ./ACOdyssey-DLSS.fixed.addon64
+node ./Trace-OdysseyAddon.mjs ./stage/ACOdyssey-DLSS.addon64 ./ACOdyssey-DLSS.trace.addon64
 ```
 
-For the first item in the install list below that names `ACOdyssey-DLSS.addon64`, use the generated file under that exact filename. Keep the original outside the game’s add-on directory so ReShade loads just one copy.
+Use the generated file as `ACOdyssey-DLSS.addon64` and set `LogLevel=2` under `[Debug]` in `ACOdyssey-DLSS.ini`. Look for `capture probe (cumulative)` in the add-on log after a gameplay run. This build retains the original capture behavior.
+
+`Patch-OdysseyAddon.mjs` remains available to reproduce the first patch. That patch left the one-dispatch symptom unchanged in gameplay.
 
 ## Try in Odyssey
 
